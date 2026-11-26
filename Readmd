@@ -1,0 +1,109 @@
+# socialbot
+
+A command-line bot that schedules and publishes posts, drafts content and replies with Claude, monitors comments, and reports on engagement across social and professional networks.
+
+| Platform | Publish | Read comments | Reply | Metrics |
+|---|---|---|---|---|
+| LinkedIn | yes | no (needs LinkedIn partner access) | no | no |
+| X | yes | mentions | yes | yes |
+| Facebook Page | yes | yes | yes | yes |
+| Instagram | yes (image required) | yes | yes | yes |
+| Threads | yes | yes | yes | yes |
+| Reddit | yes | yes | yes | yes |
+| YouTube | no (upload out of scope) | yes | yes | yes |
+| Webhook (Slack, Discord, Telegram, Zapier, Make, n8n...) | yes | no | no | no |
+
+## Easiest way: the web dashboard
+
+```bash
+python -m socialbot ui
+```
+
+On Windows, double-click `start_socialbot.bat` instead. Your browser opens a dashboard where you write posts with live character counts per network, schedule them, have AI draft them, approve or edit the queue, answer comments, and see results. With no `config.yaml` it starts in demo mode (simulated networks, no keys needed). Keep the window open: while it runs, scheduled posts publish automatically. The dashboard only accepts connections from your own computer.
+
+## Guided demo in the terminal (no accounts or keys)
+
+```bash
+pip install -r requirements.txt
+python -m socialbot demo
+```
+
+This walks through every feature in 7 steps using simulated platforms and a simulated AI: AI drafting, approval, scheduling, publishing, incoming comments, reply drafts (spam skipped, complaints flagged for a human), sending replies, metrics and the report. It uses a temporary database and sends nothing anywhere.
+
+To explore with the normal commands instead, set `demo: true` and `dry_run: false` in `config.yaml`. Platforms, comments, metrics and AI are then simulated, and all commands below work the same way.
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+cp config.example.yaml config.yaml     # choose platforms, brand voice
+cp .env.example .env                   # add API keys for the platforms you use
+python -m socialbot platforms
+```
+
+The bot starts in **dry-run mode** (`dry_run: true`): everything is logged but nothing is sent. Set it to `false` once your credentials are in.
+
+## Everyday use
+
+```bash
+# Post now or schedule (times are in your config timezone)
+python -m socialbot post "We just shipped v2!" --platforms x,linkedin
+python -m socialbot post "Launch day" --platforms linkedin --at "2026-11-05 09:30"
+python -m socialbot post "New photo" --platforms instagram --media https://example.com/pic.jpg
+
+# Let Claude draft per-platform posts, then review and approve
+python -m socialbot draft "Announce our Diwali offer, 20% off, ends Nov 12" --platforms x,linkedin,instagram
+python -m socialbot queue --status draft
+python -m socialbot approve 7
+
+# Comments: fetch, review AI-drafted replies, approve
+python -m socialbot sync
+python -m socialbot inbox --status drafted
+python -m socialbot reply 3                    # approve the draft as is
+python -m socialbot reply 4 --text "Thanks!"   # edit and approve
+python -m socialbot reply 5 --skip
+
+# Reports
+python -m socialbot metrics
+python -m socialbot report --days 7 --ai
+
+# Run continuously: publishes due posts, polls comments, sends approved replies
+python -m socialbot run
+```
+
+Keep it running on a server or Raspberry Pi with `systemd`, `pm2`, or a Docker container (`python -m socialbot run`).
+
+## Safety model
+
+- Dry-run by default.
+- AI-drafted posts are saved as **drafts**; nothing publishes until you `approve`.
+- AI replies wait for approval unless you set `ai.auto_reply: true`, and even then comments the model flags as sensitive (complaints, legal, health, press, personal data) always wait for a person.
+- Failed posts and replies are stored with the error so one bad API call never stops the loop.
+
+## Getting API credentials
+
+- **LinkedIn:** create an app at linkedin.com/developers, request "Share on LinkedIn" (and "Community Management API" for pages), generate an OAuth token.
+- **X:** developer.x.com, OAuth 2.0 user token with `tweet.read tweet.write users.read`. Write access depends on your plan.
+- **Facebook / Instagram / Threads:** developers.facebook.com. Instagram must be a Business or Creator account linked to a Page.
+- **Reddit:** reddit.com/prefs/apps, create a "script" app.
+- **YouTube:** Google Cloud console, enable YouTube Data API v3, OAuth token with `youtube.force-ssl`.
+
+Access tokens expire on most platforms. For long-running use, add a refresh step for each platform (the adapters read the current token from `.env` on every call, so a small cron job that rewrites `.env` works).
+
+## Respect platform rules
+
+Automation is allowed on these platforms only within each one's developer terms. Don't use the bot for spam, fake engagement or unsolicited bulk messages, keep reply volume reasonable, and follow each subreddit's and page's rules.
+
+## Project layout
+
+```
+socialbot/
+  cli.py        commands
+  engine.py     publish / inbox / reply / metrics loop
+  ai.py         Claude drafting for posts, replies and report summaries
+  db.py         SQLite queue, inbox, metrics
+  reports.py    engagement report
+  platforms/    one adapter per network; add yours by subclassing Platform
+```
+
+To add a network, create a class in `platforms/` implementing `publish`, and optionally `fetch_comments`, `reply` and `metrics`, then register it in `platforms/__init__.py`.
